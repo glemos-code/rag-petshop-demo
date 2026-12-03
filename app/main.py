@@ -28,6 +28,7 @@ MAX_PDF_PAGES = 50
 MAX_TEXT_CHARS = 200_000
 MAX_CHUNKS_PER_UPLOAD = 300
 MAX_INDEX_CHUNKS = 2_000
+MIN_ADMIN_TOKEN_LEN = 24
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -103,8 +104,9 @@ def create_app(service: RagService | None = None) -> FastAPI:
     def require_admin(token: str | None) -> None:
         """Upload muda a base de conhecimento: só com token de admin.
         Sem ADMIN_TOKEN configurado, o /ingest fica desligado."""
-        if not admin_token:
-            raise HTTPException(403, "Upload desativado: defina ADMIN_TOKEN no .env para ligar.")
+        if len(admin_token) < MIN_ADMIN_TOKEN_LEN:
+            raise HTTPException(403, f"Upload desativado: defina ADMIN_TOKEN no .env "
+                                     f"com pelo menos {MIN_ADMIN_TOKEN_LEN} caracteres aleatórios.")
         if not token or not hmac.compare_digest(token.encode(), admin_token.encode()):
             raise HTTPException(401, "Token de admin inválido.")
 
@@ -160,8 +162,8 @@ def create_app(service: RagService | None = None) -> FastAPI:
     async def ingest(request: Request, file: UploadFile = File(...),
                      x_admin_token: str | None = Header(default=None)):
         """Adiciona um documento (.md, .txt ou .pdf) ao índice em memória. Exige o header X-Admin-Token."""
+        ingest_limiter.check(client_ip(request))  # antes do token: tentativas erradas também contam
         require_admin(x_admin_token)
-        ingest_limiter.check(client_ip(request))
         name = Path(file.filename or "").name
         if Path(name).suffix.lower() not in SUPPORTED:
             raise HTTPException(400, f"Formato não suportado. Use: {', '.join(sorted(SUPPORTED))}")

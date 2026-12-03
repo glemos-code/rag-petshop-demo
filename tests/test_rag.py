@@ -51,7 +51,7 @@ class FakeLLM:
 
 @pytest.fixture
 def client_and_llm(index, monkeypatch):
-    monkeypatch.setenv("ADMIN_TOKEN", "token-de-teste")
+    monkeypatch.setenv("ADMIN_TOKEN", "token-de-teste-com-24-caracteres")
     llm = FakeLLM()
     with TestClient(create_app(RagService(index, llm))) as client:
         yield client, llm
@@ -86,7 +86,7 @@ def test_ingest_adiciona_documento(client_and_llm):
     client, _ = client_and_llm
     doc = "# Novidades\n\n## Creche\nTemos creche para cães de segunda a sexta, R$ 60 a diária.\n"
     r = client.post("/ingest", files={"file": ("novidades.md", doc.encode(), "text/markdown")},
-                    headers={"X-Admin-Token": "token-de-teste"})
+                    headers={"X-Admin-Token": "token-de-teste-com-24-caracteres"})
     assert r.json()["chunks_added"] == 1
     assert client.post("/ask", json={"question": "Vocês têm creche?"}).json()["sources"][0]["source"] == "novidades.md"
 
@@ -130,3 +130,21 @@ def test_rate_limit(index, monkeypatch):
     with TestClient(create_app(RagService(index, FakeLLM()))) as client:
         codes = [client.post("/ask", json={"question": "Abre domingo?"}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
+
+
+def test_ingest_tentativas_de_token_contam_no_rate_limit(index, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "token-de-teste-com-24-caracteres")
+    monkeypatch.setenv("INGEST_RATE_LIMIT_PER_MIN", "2")
+    files = {"file": ("a.md", b"# A\n\n## B\ntexto\n", "text/markdown")}
+    with TestClient(create_app(RagService(index, FakeLLM()))) as client:
+        codes = [client.post("/ingest", files=files, headers={"X-Admin-Token": "chute"}).status_code
+                 for _ in range(3)]
+    assert codes == [401, 401, 429]
+
+
+def test_ingest_desligado_com_admin_token_curto(index, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "curto")
+    with TestClient(create_app(RagService(index, FakeLLM()))) as client:
+        r = client.post("/ingest", files={"file": ("a.md", b"# A\n\n## B\ntexto\n", "text/markdown")},
+                        headers={"X-Admin-Token": "curto"})
+    assert r.status_code == 403
