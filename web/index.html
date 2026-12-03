@@ -81,6 +81,10 @@ async function ask(question) {
 
 form.addEventListener("submit", e => { e.preventDefault(); const q = input.value.trim(); if (q) { input.value = ""; ask(q); } });
 document.querySelectorAll(".chips button").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
+
+// Link direto para uma pergunta: /?q=Aceita%20pix%3F
+const initial = new URLSearchParams(location.search).get("q");
+if (initial) ask(initial.slice(0, 500));
 </script>
 </body>
 </html>
