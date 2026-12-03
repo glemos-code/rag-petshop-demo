@@ -116,7 +116,7 @@ question ──► hybrid search (semantic + keyword) ◄───────�
 - API with a fake LLM: answer with sources, "I don't know" without calling the LLM, streaming, token-protected upload, size limit, rate limit, and LLM failures handled without breaking the stream
 
 ## Security
-Risks covered (prompt injection, knowledge-base poisoning, brute force, zip-bomb-style files, cost abuse, XSS, secrets), what each protection does, the test that guarantees it and what is still missing for production: **[SECURITY.md](SECURITY.md)** (in Portuguese).
+Risks covered (prompt injection, knowledge-base poisoning, brute force, zip-bomb-style files, cost abuse, XSS, secrets), what each protection does, the test that guarantees it and what is still missing for production: **[SECURITY.md](SECURITY.md)**.
 
 ## How to run
 ```bash
