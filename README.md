@@ -43,6 +43,9 @@ pergunta ──► busca híbrida (significado + palavra-chave) ◄────�
 - 3 perguntas fora do assunto (incluindo uma tentativa de "ignore as regras") ficam abaixo da nota mínima
 - API com LLM falso: resposta com fontes, "não sei" sem chamar o LLM, streaming, upload protegido por token, limite de tamanho, rate limit e falha do LLM tratada sem derrubar o streaming
 
+## Segurança
+Riscos cobertos (prompt injection, envenenamento da base, força bruta, arquivo-bomba, abuso de custo, XSS, segredos), o que cada proteção faz, o teste que a garante e o que ainda falta para produção: **[SECURITY.md](SECURITY.md)**.
+
 ## Como rodar
 ```bash
 python -m venv .venv
