@@ -25,6 +25,7 @@ pergunta ──► busca híbrida (significado + palavra-chave) ◄────�
 | Nota mínima antes do LLM | pergunta fora do assunto vira "não sei" sem custo de API |
 | Prompt com os documentos tratados como **dados**, não instruções | defesa básica contra prompt injection |
 | Rate limit por IP e limite de 500 caracteres por pergunta | proteção contra abuso e custo |
+| Upload só com token de admin, rate limit próprio e tetos (5 MB, 50 páginas, 200 mil caracteres, 300 trechos por arquivo, 2 mil no índice) | sem isso, qualquer um poderia "envenenar" a base com instruções escondidas num documento ou esgotar a memória |
 | Índice atrás de uma interface (`VectorIndex`) | em produção, a mesma interface vai para o **pgvector** |
 
 ## Endpoints (FastAPI)
@@ -32,15 +33,15 @@ pergunta ──► busca híbrida (significado + palavra-chave) ◄────�
 |---|---|
 | `POST /ask` | `{"question": "..."}` → resposta + fontes (JSON) |
 | `POST /ask/stream` | mesma coisa em **streaming** (uma linha JSON por evento: fontes, pedaços da resposta, fim) |
-| `POST /ingest` | upload de `.md`, `.txt` ou `.pdf` (até 5 MB), que entra no índice na hora |
+| `POST /ingest` | upload de `.md`, `.txt` ou `.pdf`, que entra no índice na hora. **Só com o header `X-Admin-Token`**; sem `ADMIN_TOKEN` no `.env`, a rota fica desligada |
 | `GET /health` | quantos trechos estão indexados e se o LLM está configurado |
 | `GET /` | página de chat simples para testar |
 
 ## Testes
-`pytest`: **17 testes**, todos passando.
+`pytest`: **19 testes**, todos passando.
 - 7 perguntas reais do negócio trazem o trecho certo em 1º lugar (incluindo "Aceita pix?", que só passa com a busca híbrida)
 - 3 perguntas fora do assunto (incluindo uma tentativa de "ignore as regras") ficam abaixo da nota mínima
-- API com LLM falso: resposta com fontes, "não sei" sem chamar o LLM, streaming, upload, limite de tamanho, rate limit e falha do LLM tratada sem derrubar o streaming
+- API com LLM falso: resposta com fontes, "não sei" sem chamar o LLM, streaming, upload protegido por token, limite de tamanho, rate limit e falha do LLM tratada sem derrubar o streaming
 
 ## Como rodar
 ```bash

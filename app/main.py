@@ -1,6 +1,8 @@
 """API do chatbot RAG: /ask (JSON), /ask/stream (NDJSON em streaming), /ingest (upload)."""
 from __future__ import annotations
 
+import hmac
+import io
 import json
 import logging
 import os
@@ -10,7 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -20,7 +23,34 @@ from app.rag import (SUPPORTED, FastEmbedder, GroqLLM, Hit, RagService, VectorIn
 log = logging.getLogger("rag")
 LLM_ERROR = "O serviço de IA falhou agora. Tente de novo em instantes."
 
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_PDF_PAGES = 50
+MAX_TEXT_CHARS = 200_000
+MAX_CHUNKS_PER_UPLOAD = 300
+MAX_INDEX_CHUNKS = 2_000
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def extract_text(name: str, data: bytes) -> str:
+    """Extrai o texto com teto de páginas e de caracteres: 5 MB compactados podem virar muito texto."""
+    if name.lower().endswith(".pdf"):
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(data))
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise HTTPException(413, f"PDF acima de {MAX_PDF_PAGES} páginas.")
+        parts, total = [], 0
+        for page in reader.pages:
+            page_text = page.extract_text() or ""
+            parts.append(page_text)
+            total += len(page_text)
+            if total > MAX_TEXT_CHARS:
+                raise HTTPException(413, "Texto extraído grande demais para a demo.")
+        return "\n".join(parts)
+    text = data.decode("utf-8", errors="replace")
+    if len(text) > MAX_TEXT_CHARS:
+        raise HTTPException(413, "Texto grande demais para a demo.")
+    return text
 load_dotenv(ROOT / ".env")
 
 
@@ -67,6 +97,16 @@ def create_app(service: RagService | None = None) -> FastAPI:
 
     app = FastAPI(title="RAG Pet Shop (demo)", lifespan=lifespan)
     limiter = RateLimiter(int(os.getenv("RATE_LIMIT_PER_MIN", "10")))
+    ingest_limiter = RateLimiter(int(os.getenv("INGEST_RATE_LIMIT_PER_MIN", "3")))
+    admin_token = os.getenv("ADMIN_TOKEN", "")
+
+    def require_admin(token: str | None) -> None:
+        """Upload muda a base de conhecimento: só com token de admin.
+        Sem ADMIN_TOKEN configurado, o /ingest fica desligado."""
+        if not admin_token:
+            raise HTTPException(403, "Upload desativado: defina ADMIN_TOKEN no .env para ligar.")
+        if not token or not hmac.compare_digest(token.encode(), admin_token.encode()):
+            raise HTTPException(401, "Token de admin inválido.")
 
     def client_ip(request: Request) -> str:
         return request.client.host if request.client else "desconhecido"
@@ -117,21 +157,25 @@ def create_app(service: RagService | None = None) -> FastAPI:
         return StreamingResponse(events(), media_type="application/x-ndjson")
 
     @app.post("/ingest")
-    async def ingest(request: Request, file: UploadFile = File(...)):
-        """Adiciona um documento (.md, .txt ou .pdf) ao índice em memória."""
+    async def ingest(request: Request, file: UploadFile = File(...),
+                     x_admin_token: str | None = Header(default=None)):
+        """Adiciona um documento (.md, .txt ou .pdf) ao índice em memória. Exige o header X-Admin-Token."""
+        require_admin(x_admin_token)
+        ingest_limiter.check(client_ip(request))
         name = Path(file.filename or "").name
         if Path(name).suffix.lower() not in SUPPORTED:
             raise HTTPException(400, f"Formato não suportado. Use: {', '.join(sorted(SUPPORTED))}")
-        data = await file.read()
-        if len(data) > 5 * 1024 * 1024:
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Arquivo acima de 5 MB.")
-        if name.lower().endswith(".pdf"):
-            import io
-            from pypdf import PdfReader
-            text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages)
-        else:
-            text = data.decode("utf-8", errors="replace")
-        added = request.app.state.rag.index.add(split_document(name, text))
+        text = await run_in_threadpool(extract_text, name, data)
+        chunks = split_document(name, text)
+        if len(chunks) > MAX_CHUNKS_PER_UPLOAD:
+            raise HTTPException(413, f"Documento gera mais de {MAX_CHUNKS_PER_UPLOAD} trechos.")
+        rag: RagService = request.app.state.rag
+        if len(rag.index.chunks) + len(chunks) > MAX_INDEX_CHUNKS:
+            raise HTTPException(507, "Índice cheio: limite de trechos da demo atingido.")
+        added = await run_in_threadpool(rag.index.add, chunks)
         return {"file": name, "chunks_added": added}
 
     return app
