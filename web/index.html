@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Pet Shop · demo</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#677084; --accent:#2f6fed; --line:#e3e6ec; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 16px; font-size:.95rem; }
+  #chat { display:flex; flex-direction:column; gap:12px; min-height:300px; }
+  .msg { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; white-space:pre-wrap; }
+  .me { align-self:flex-end; background:var(--accent); color:#fff; border:none; max-width:80%; }
+  .src { margin-top:8px; font-size:.82rem; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
+  .chips button { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:6px 12px; cursor:pointer; font:inherit; font-size:.88rem; }
+  form { display:flex; gap:8px; position:sticky; bottom:0; padding:12px 0; background:var(--bg); }
+  input { flex:1; padding:12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
+  form button { padding:0 18px; border:0; border-radius:10px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Assistente do Pet Shop Patinhas</h1>
+  <p class="sub">Demo de RAG: responde só com base nos documentos de uma empresa fictícia, cita a fonte e diz "não sei" quando falta informação.</p>
+  <div class="chips">
+    <button>Quanto custa o banho de um cachorro grande?</button>
+    <button>Aceita pix?</button>
+    <button>Precisa de vacina?</button>
+    <button>Qual a capital da França?</button>
+  </div>
+  <div id="chat"></div>
+  <form id="f"><input id="q" maxlength="500" placeholder="Pergunte sobre horários, preços, políticas..." autocomplete="off"><button>Enviar</button></form>
+</main>
+<script>
+const chat = document.getElementById("chat"), form = document.getElementById("f"), input = document.getElementById("q");
+
+function bubble(text, cls) {
+  const div = document.createElement("div");
+  div.className = "msg " + (cls || "");
+  div.textContent = text;           // textContent: nada vindo da IA vira HTML
+  chat.appendChild(div);
+  return div;
+}
+
+async function ask(question) {
+  bubble(question, "me");
+  const out = bubble("…");
+  const res = await fetch("/ask/stream", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question })
+  });
+  if (!res.ok) { out.textContent = (await res.json()).detail || "Erro " + res.status; return; }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "", answer = "", sources = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n"); buf = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "sources") sources = ev.sources;
+      if (ev.type === "token") { answer += ev.text; out.textContent = answer; }
+      if (ev.type === "error") { out.textContent = ev.message; sources = []; }
+    }
+  }
+  // Mostra só as fontes que a resposta citou com [n]
+  const cited = sources.filter(x => answer.includes(`[${x.n}]`));
+  if (cited.length) {
+    const s = document.createElement("div");
+    s.className = "src";
+    s.textContent = "Fontes: " + cited.map(x => `[${x.n}] ${x.source} · ${x.section}`).join("  ");
+    out.appendChild(s);
+  }
+}
+
+form.addEventListener("submit", e => { e.preventDefault(); const q = input.value.trim(); if (q) { input.value = ""; ask(q); } });
+document.querySelectorAll(".chips button").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
+</script>
+</body>
+</html>
